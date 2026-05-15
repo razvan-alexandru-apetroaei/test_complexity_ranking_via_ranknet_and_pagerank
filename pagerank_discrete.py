@@ -3,31 +3,31 @@ import pandas as pd
 import time
 t0 = time.perf_counter()
 
-# Pfad zur CSV
-CSV_PATH = r'C:\Users\apetr\Desktop\Bachelorarbeit\archive\complexity_comparison_test.csv'
+# Path to CSV
+CSV_PATH = r"path/to/complexity_comparison_test.csv"
 START_ID = 1985
 
-# Sigmoid-Funktion
-def sigmoid(x):
-    return 1 / (1 + np.exp(-x))
-
-def pagerank_from_pairs_soft(result_df, num_nodes, d=0.85, eps=1e-6, max_iter=100):
+def pagerank_from_pairs_hard(result_df, num_nodes, d=0.85, eps=1e-6, max_iter=100):
     """
-    PageRank-Berechnung auf Basis der Δ-Paare mit weichen Übergangswahrscheinlichkeiten:
-      • Übergangswert = sigmoid(delta)
-      • Gegenrichtung = 1 - sigmoid(delta)
+    PageRank on pairwise delta data using hard (binary) transition probabilities:
+      - delta > 0 => M[i->j] = 1, M[j->i] = 0
+      - delta < 0 => M[j->i] = 1, M[i->j] = 0
+      - delta = 0 => M[i->j] = M[j->i] = 0.5
     """
     N = num_nodes
     M = np.zeros((N, N), dtype=float)
 
-    # Übergangsmatrix füllen
+    # Fill transition matrix
     for (i, j), delta in zip(result_df['pair'], result_df['delta']):
-        u, v = i - 1, j - 1  # 0-basiert
-        val = sigmoid(delta)
-        M[u, v] = val
-        M[v, u] = 1.0 - val
+        u, v = i - 1, j - 1  # 0-indexed
+        if   delta > 0:
+            M[u, v] = 1.0
+        elif delta < 0:
+            M[v, u] = 1.0
+        else:
+            M[u, v] = M[v, u] = 0.5
 
-    # Spalten normalisieren
+    # Column-normalize
     for col in range(N):
         s = M[:, col].sum()
         if s > 0:
@@ -35,7 +35,7 @@ def pagerank_from_pairs_soft(result_df, num_nodes, d=0.85, eps=1e-6, max_iter=10
         else:
             M[:, col] = 1.0 / N
 
-    # klassischer PageRank
+    # Standard PageRank iteration
     pr = np.full(N, 1 / N)
     teleport = np.full(N, 1 / N)
 
@@ -49,29 +49,29 @@ def pagerank_from_pairs_soft(result_df, num_nodes, d=0.85, eps=1e-6, max_iter=10
 
 
 if __name__ == '__main__':
-    # CSV einlesen
+    # Read CSV
     df = pd.read_csv(CSV_PATH, encoding="utf-8", on_bad_lines="skip")
 
-    # Texte auf IDs zuordnen
+    # Map texts to integer IDs
     all_texts = pd.concat([df['excerpt1'], df['excerpt2']]).unique()
     text2id   = {txt: idx for idx, txt in enumerate(all_texts, start=1)}
     id2text   = {idx: txt for txt, idx in text2id.items()}
 
-    print('=== Text‑ID Mapping Dictionary ===')
+    print('=== Text-ID Mapping Dictionary ===')
     for idx, txt in id2text.items():
         print(f"{idx + START_ID - 1}: {txt}")
     print()
 
-    # Paare & delta vorbereiten
+    # Build pairs and delta list
     pairs  = [(text2id[r['excerpt1']], text2id[r['excerpt2']]) for _, r in df.iterrows()]
     deltas = df['delta_target'].astype(float).tolist()
     result_df = pd.DataFrame({'pair': pairs, 'delta': deltas})
 
-    # PageRank mit weichen Zielwsk. berechnen
+    # Compute PageRank with hard transition probabilities
     num_nodes = len(text2id)
-    pr_scores = pagerank_from_pairs_soft(result_df, num_nodes)
+    pr_scores = pagerank_from_pairs_hard(result_df, num_nodes)
 
-    # Accuracy
+    # Pairwise accuracy
     true = np.where(result_df['delta'] > 0, 1,
                     np.where(result_df['delta'] < 0, 0, 0.5))
     pred = np.array([
@@ -80,9 +80,9 @@ if __name__ == '__main__':
     ], dtype=float)
     mask = true != 0.5
     accuracy = (pred[mask] == true[mask]).mean()
-    print(f"\nPairwise‑Accuracy (soft labels): {accuracy:.3f}\n")
+    print(f"\nPairwise Accuracy (hard labels): {accuracy:.3f}\n")
 
-    # IDs mit PageRank ausgeben
+    # Print PageRank scores
     pr_df = pd.DataFrame({
         'id':       np.arange(START_ID, num_nodes + START_ID),
         'pagerank': pr_scores
@@ -95,4 +95,4 @@ if __name__ == '__main__':
     elapsed = int(time.perf_counter() - t0)
     h, rem = divmod(elapsed, 3600)
     m, s   = divmod(rem, 60)
-    print(f"\nLaufzeit: {h:02d}:{m:02d}:{s:02d}")
+    print(f"\nRuntime: {h:02d}:{m:02d}:{s:02d}")

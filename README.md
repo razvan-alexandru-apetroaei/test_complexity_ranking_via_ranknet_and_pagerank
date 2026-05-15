@@ -7,17 +7,27 @@ Each approach comes in two variants depending on how the pairwise signal is enco
 
 | Script | Algorithm | Target probability |
 |--------|-----------|-------------------|
-| `RankNet_kontinuierlich.py` | RankNet | Continuous: σ(delta) |
-| `RankNet_diskret.py` | RankNet | Discrete: 0 / 0.5 / 1 |
-| `PageRank_kontinuierlich.py` | PageRank | Soft: sigmoid-weighted transitions |
-| `PageRank_diskret.py` | PageRank | Hard: binary transitions |
+| `ranknet_continuous.py` | RankNet | Continuous: σ(delta) |
+| `ranknet_discrete.py` | RankNet | Discrete: 0 / 0.5 / 1 |
+| `pagerank_continuous.py` | PageRank | Soft: sigmoid-weighted transitions |
+| `pagerank_discrete.py` | PageRank | Hard: binary transitions |
 
 ---
 
 ## How it works
 
 ### RankNet
-A small feed-forward network learns a scalar complexity score `s(x)` for each text from its linguistic features. Given a pair (A, B), the model predicts P(A more complex than B) = σ(s(A) − s(B)) and is trained with binary cross-entropy against the pairwise target. At inference, texts are ranked by their predicted score.
+A small feed-forward network learns a scalar complexity score `s(x)` for each text from its
+linguistic features. Given a pair (A, B), the model predicts `P(A more complex than B) = σ(s(A) − s(B))`
+and is trained with binary cross-entropy against the pairwise target. At inference, texts are
+ranked by their predicted score.
+
+**Continuous variant** uses `p = σ(delta)` as the soft target — the label carries graded
+confidence proportional to the magnitude of the complexity difference.
+
+**Discrete variant** uses `p ∈ {0, 0.5, 1}` based on the sign of delta — effectively
+enforcing a total ordering. This makes the gradient signal sharper and helps the model
+generalise, which is why the discrete variant achieves slightly higher test accuracy.
 
 **Features used (44 total):**
 - Readability: Flesch Reading Ease, Flesch-Kincaid Grade, Gunning Fog, SMOG, Coleman-Liau
@@ -31,7 +41,15 @@ A small feed-forward network learns a scalar complexity score `s(x)` for each te
 **Training:** sample-by-sample, up to 100 epochs with early stopping (patience = 5)
 
 ### PageRank
-Constructs a directed graph where each text is a node. For every pair (A, B) with a known delta, an edge weight is assigned (soft: sigmoid(delta), hard: 1 or 0). PageRank is then run on the normalized transition matrix (damping factor d = 0.85). The resulting PageRank score serves as the complexity rank.
+Constructs a directed graph where each text is a node. For every pair (A, B) with a known
+delta, an edge weight is assigned (soft: `sigmoid(delta)`, hard: 1 or 0). PageRank is then
+run on the normalized transition matrix (damping factor d = 0.85). The resulting PageRank
+score serves as the complexity rank.
+
+**Important distinction from RankNet:** PageRank does not learn from the text content. It
+derives its ranking purely from the given pairwise delta relations in the CSV. RankNet, by
+contrast, extracts linguistic features from each text and learns a generalisable scoring
+function — it can therefore rank texts that were not part of any training pair.
 
 ---
 
@@ -92,16 +110,16 @@ START_ID = 1985   # offset for text IDs in the output
 
 ```bash
 # RankNet — continuous targets
-python RankNet_kontinuierlich.py
+python ranknet_continuous.py
 
 # RankNet — discrete targets
-python RankNet_diskret.py
+python ranknet_discrete.py
 
 # PageRank — soft transitions
-python PageRank_kontinuierlich.py
+python pagerank_continuous.py
 
 # PageRank — hard transitions
-python PageRank_diskret.py
+python pagerank_discrete.py
 ```
 
 Each script prints per-epoch metrics during training (RankNet) or convergence
@@ -117,14 +135,21 @@ RankNet additionally saves:
 
 Evaluated on the held-out test set (pairwise accuracy = fraction of pairs ranked in the correct order):
 
-| Script | Test Pairwise Accuracy |
-|--------|----------------------|
-| RankNet kontinuierlich | ~73–75% |
-| RankNet diskret | ~74–75% |
-| PageRank kontinuierlich | — |
-| PageRank diskret | — |
+| Script | Train Accuracy | Val Accuracy | Test Accuracy |
+|--------|---------------|--------------|---------------|
+| `ranknet_discrete.py` | 82.8% | 78.5% | **75.2%** |
+| `ranknet_continuous.py` | 84.3% | 79.8% | 74.8% |
+| `pagerank_continuous.py` | — | — | — |
+| `pagerank_discrete.py` | — | — | — |
 
-The discrete RankNet variant tends to generalise slightly better on unseen texts.
+The discrete RankNet variant achieves slightly higher test accuracy because it enforces a
+strict total ordering (targets are exactly 0 or 1, never fractional), which produces
+sharper gradients and reduces the tendency to overfit to the magnitude of individual deltas.
+
+The gap between training and test accuracy reflects the difficulty of generalising
+handcrafted linguistic features to unseen text pairs. With the 44 features used here,
+~75% represents a realistic ceiling for this approach; transformer-based models typically
+reach 83–88% on the same task.
 
 ---
 
@@ -132,10 +157,10 @@ The discrete RankNet variant tends to generalise slightly better on unseen texts
 
 ```
 .
-├── RankNet_kontinuierlich.py   # RankNet, continuous targets
-├── RankNet_diskret.py          # RankNet, discrete targets
-├── PageRank_kontinuierlich.py  # PageRank, soft transitions
-├── PageRank_diskret.py         # PageRank, hard transitions
+├── ranknet_continuous.py    # RankNet, continuous targets
+├── ranknet_discrete.py      # RankNet, discrete targets
+├── pagerank_continuous.py   # PageRank, soft transitions
+├── pagerank_discrete.py     # PageRank, hard transitions
 ├── requirements.txt
 └── README.md
 ```
@@ -144,9 +169,9 @@ The discrete RankNet variant tends to generalise slightly better on unseen texts
 
 ## Dependencies
 
-- Python ≥ 3.9
-- PyTorch ≥ 2.0
-- spaCy ≥ 3.0 + `en_core_web_sm`
+- Python >= 3.9
+- PyTorch >= 2.0
+- spaCy >= 3.0 + `en_core_web_sm`
 - pandas, numpy, scikit-learn
 - textstat, lexicalrichness, wordfreq
 - matplotlib

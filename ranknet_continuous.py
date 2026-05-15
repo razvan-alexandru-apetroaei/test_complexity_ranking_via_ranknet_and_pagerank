@@ -22,51 +22,51 @@ from sklearn.model_selection import train_test_split
 from wordfreq import zipf_frequency
 import matplotlib.pyplot as plt
 
-# Konfiguration
-TRAIN_CSV_PATH = r"C:\Users\apetr\Desktop\Bachelorarbeit\archive\complexity_comparison_train.csv"
-RANK_CSV_PATH  = r"C:\Users\apetr\Desktop\Bachelorarbeit\archive\complexity_comparison_test.csv"
+# Configuration
+TRAIN_CSV_PATH = r"path/to/complexity_comparison_train.csv"
+RANK_CSV_PATH  = r"path/to/complexity_comparison_test.csv"
 RANK_ID_COL    = "ID"
 RANK_TEXT_COL  = "text"
 
-VAL_TEXT_FRACTION = 0.10   # Anteil Texte für Val
+VAL_TEXT_FRACTION = 0.10   # fraction of texts reserved for validation
 RANDOM_STATE       = 42
 PLOT_METRICS       = True
 
-# Training‑Parameter
+# Training parameters
 LR_INIT   = 1e-5
-LR_GAMMA  = 0.5     # Faktor, wenn Val‑Loss stagniert
+LR_GAMMA  = 0.5     # LR reduction factor when val loss stagnates
 EPOCHS    = 100
-EPS       = 1e-4    # Schwelle für Scheduler & EarlyStop
-no_gain_lim = 5     # Val‑Patience für Early Stop
+EPS       = 1e-4    # threshold for scheduler & early stopping
+no_gain_lim = 5     # patience for early stopping
 hidden_neurons = 64
-# ─────────────────────────────────────────────────────────────
-print(f"[INFO] Paramater: LR: {LR_INIT}, LR_GAMMA: {LR_GAMMA}, Neuronen: {hidden_neurons}")
-# Daten laden
-print("[LOAD] Lese Trainings-CSV ...")
+print(f"[INFO] Parameters: LR={LR_INIT}, LR_GAMMA={LR_GAMMA}, hidden={hidden_neurons}")
+
+# Load data
+print("[LOAD] Reading training CSV ...")
 df = pd.read_csv(TRAIN_CSV_PATH, encoding="utf-8", on_bad_lines="skip")
 
 required_cols = {"excerpt1", "excerpt2", "delta_target"}
 missing = required_cols - set(df.columns)
 if missing:
-    raise ValueError(f"Fehlende Spalten in Trainings-CSV: {missing}")
+    raise ValueError(f"Missing columns in training CSV: {missing}")
 
-# Texte sammeln + IDs
+# Collect texts and assign IDs
 all_texts = pd.concat([df["excerpt1"], df["excerpt2"]]).unique()
 text2id   = {t: i for i, t in enumerate(all_texts, 1)}
 id2text   = {i: t for t, i in text2id.items()}
 
-# Paare
+# Pairs
 pair_list = [(text2id[a], text2id[b]) for a, b in zip(df["excerpt1"], df["excerpt2"])]
 
-# Zielwahrscheinlichkeit
+# Target probability: continuous sigmoid of delta
 deltas    = df["delta_target"].astype(float).to_numpy()
 p_targets = (1.0 / (1.0 + np.exp(-deltas))).astype(np.float32)
 
-# spaCy laden
+# Load spaCy
 try:
     nlp = spacy.load("en_core_web_sm")
 except OSError:
-    print("[spaCy] Lade Modell 'en_core_web_sm' ...")
+    print("[spaCy] Downloading model 'en_core_web_sm' ...")
     spacy_download("en_core_web_sm")
     nlp = spacy.load("en_core_web_sm")
 
@@ -100,7 +100,7 @@ def _token_depth(tok):
         cur = cur.head
     return d
 
-# Feature‑Funktion
+# Feature function
 
 def feats(txt: str) -> dict[str, float]:
     doc = nlp(txt)
@@ -217,16 +217,16 @@ def feats(txt: str) -> dict[str, float]:
     return base
 
 
-# Features berechnen
-print("[FEATS] Berechne Features für alle Trainings-Texte ...")
+# Compute features
+print("[FEATS] Computing features for all training texts ...")
 feat_df_raw = pd.DataFrame.from_dict(
     {text2id[t]: feats(t) for t in all_texts}, orient="index"
 ).astype("float32")
 
 
-# Textweiser Split  (Train / Val)
+# Text-level train/val split
 
-print("[SPLIT] Textweiser %.0f/%.0f-Split (Train/Val) ..." %
+print("[SPLIT] Text-level %.0f/%.0f split (Train/Val) ..." %
       ((1-VAL_TEXT_FRACTION)*100, VAL_TEXT_FRACTION*100))
 all_text_ids = np.array(sorted(feat_df_raw.index))
 train_ids, val_ids = train_test_split(
@@ -236,7 +236,7 @@ train_ids, val_ids = train_test_split(
 train_ids = np.sort(train_ids)
 val_ids   = np.sort(val_ids)
 
-# Paare nach Split filtern
+# Filter pairs by split
 train_mask = [(a in train_ids) and (b in train_ids) for a, b in pair_list]
 
 val_mask   = [(a in val_ids) or (b in val_ids) for a, b in pair_list]
@@ -244,11 +244,11 @@ val_mask   = [(a in val_ids) or (b in val_ids) for a, b in pair_list]
 df_tr = df.loc[train_mask].reset_index(drop=True)
 df_va = df.loc[val_mask ].reset_index(drop=True)
 
-print(f"  -> Train-Texte: {len(train_ids):,} | Val-Texte: {len(val_ids):,}")
-print(f"  -> Train-Paare: {len(df_tr):,} | Val-Paare: {len(df_va):,}")
-print(f"  -> Misch-Paare Val: {df_va.shape[0] - ((df_va['excerpt1'].isin(val_ids)) & (df_va['excerpt2'].isin(val_ids))).sum():,}")
+print(f"  -> Train texts: {len(train_ids):,} | Val texts: {len(val_ids):,}")
+print(f"  -> Train pairs: {len(df_tr):,} | Val pairs: {len(df_va):,}")
+print(f"  -> Mixed pairs (val): {df_va.shape[0] - ((df_va['excerpt1'].isin(val_ids)) & (df_va['excerpt2'].isin(val_ids))).sum():,}")
 
-print("[SCALE] Fitte StandardScaler auf Train-Texte und transformiere alle ...")
+print("[SCALE] Fitting StandardScaler on training texts and transforming all ...")
 scaler = StandardScaler()
 scaler.fit(feat_df_raw.loc[train_ids])
 feat_df = pd.DataFrame(
@@ -258,7 +258,7 @@ feat_df = pd.DataFrame(
     dtype=np.float32,
 )
 
-# Torch-Daten
+# Torch tensors
 X = torch.tensor(feat_df.values, dtype=torch.float32)
 id_index_map = {tid: i for i, tid in enumerate(feat_df.index.tolist())}
 
@@ -270,7 +270,7 @@ A_va = torch.tensor(df_va["excerpt1"].map(text2id).map(id_index_map).to_numpy(),
 B_va = torch.tensor(df_va["excerpt2"].map(text2id).map(id_index_map).to_numpy(), dtype=torch.long)
 P_va = torch.tensor((1.0 / (1.0 + np.exp(-df_va["delta_target"].astype(float).to_numpy()))).astype(np.float32))
 
-# Modell
+# Model
 class ScoreNet(nn.Module):
     def __init__(self, d_in: int):
         super().__init__()
@@ -285,7 +285,7 @@ class ScoreNet(nn.Module):
 model = ScoreNet(feat_df.shape[1])
 optimizer = torch.optim.SGD(model.parameters(), lr=LR_INIT)
 
-# LR‑Scheduler (Val‑Loss gesteuert)
+# LR scheduler (driven by val loss)
 scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
     optimizer,
     mode="min",
@@ -296,7 +296,7 @@ scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
 )
 
 # Training
-print("[TRAINING] Starte ...")
+print("[TRAINING] Starting ...")
 
 hist = {"epoch": [], "tr_loss": [], "va_loss": [], "tr_abs": [], "va_abs": [], "tr_acc": [], "va_acc": []}
 best_val = float('inf')
@@ -331,28 +331,28 @@ for ep in range(1, EPOCHS + 1):
         eval_mask_va   = (P_va != 0.5)
         pair_acc_va    = (pred_higher_va == gt_higher_va)[eval_mask_va].float().mean().item()
 
-    #LR‑Scheduler
+    # LR scheduler step
     prev_lr = optimizer.param_groups[0]["lr"]
     scheduler.step(va_loss)
     new_lr  = optimizer.param_groups[0]["lr"]
     if new_lr < prev_lr:
-        print(f"[Scheduler] LR reduziert: {prev_lr:.2e} → {new_lr:.2e}")
+        print(f"[Scheduler] LR reduced: {prev_lr:.2e} -> {new_lr:.2e}")
 
     cur_lr = optimizer.param_groups[0]['lr']
 
     print(
         f"Ep {ep:03d} | Train-Loss {tr_loss:.4f} | Val-Loss {va_loss:.4f} | "
-        f"|ΔP|_tr {tr_abs:.4f} | |ΔP|_val {va_abs:.4f} | "
+        f"|dP|_tr {tr_abs:.4f} | |dP|_val {va_abs:.4f} | "
         f"PairAcc_tr {pair_acc_tr:.3f} | PairAcc_val {pair_acc_va:.3f} | LR {cur_lr:.4g}"
     )
 
-    #History
+    # History
     hist["epoch"].append(ep)
     hist["tr_loss"].append(tr_loss); hist["va_loss"].append(va_loss)
     hist["tr_abs"].append(tr_abs);   hist["va_abs"].append(va_abs)
     hist["tr_acc"].append(pair_acc_tr); hist["va_acc"].append(pair_acc_va)
 
-    #Early‑Stopping
+    # Early stopping
     if va_loss + EPS < best_val:
         best_val = va_loss
         pat_ctr  = 0
@@ -360,38 +360,38 @@ for ep in range(1, EPOCHS + 1):
     else:
         pat_ctr += 1
         if pat_ctr >= no_gain_lim:
-            print("⏹ Early Stop – keine Val-Verbesserung.")
+            print("[STOP] Early stopping - no val improvement.")
             break
 
 # Plots
 if PLOT_METRICS:
     epc = hist["epoch"]
     plt.figure(figsize=(8, 4))
-    plt.plot(epc, hist["tr_loss"], label="Train-Loss")
-    plt.plot(epc, hist["va_loss"], label="Val-Loss")
-    plt.ylabel("BCE"); plt.xlabel("Epoche"); plt.legend(); plt.tight_layout(); plt.show()
+    plt.plot(epc, hist["tr_loss"], label="Train Loss")
+    plt.plot(epc, hist["va_loss"], label="Val Loss")
+    plt.ylabel("BCE"); plt.xlabel("Epoch"); plt.legend(); plt.tight_layout(); plt.show()
 
     plt.figure(figsize=(8, 4))
-    plt.plot(epc, hist["tr_abs"], label="|σ(o)-p| Train")
-    plt.plot(epc, hist["va_abs"], label="|σ(o)-p| Val")
-    plt.ylabel("Absolute Differenz"); plt.xlabel("Epoche")
+    plt.plot(epc, hist["tr_abs"], label="|sigma(o)-p| Train")
+    plt.plot(epc, hist["va_abs"], label="|sigma(o)-p| Val")
+    plt.ylabel("Absolute Difference"); plt.xlabel("Epoch")
     plt.legend(); plt.tight_layout(); plt.show()
 
     plt.figure(figsize=(8, 4))
     plt.plot(epc, hist["tr_acc"], label="Accuracy Train")
     plt.plot(epc, hist["va_acc"], label="Accuracy Val")
-    plt.ylabel("Richtungs-Accuracy"); plt.xlabel("Epoche")
+    plt.ylabel("Pairwise Accuracy"); plt.xlabel("Epoch")
     plt.ylim(0, 1); plt.legend(); plt.tight_layout(); plt.show()
 
 
-# Bestes Modell laden
-print("[MODEL] Lade bestes Val-Modell für Scoring ...")
+# Load best model
+print("[MODEL] Loading best val model for scoring ...")
 model.load_state_dict(torch.load("ranknet_best.pt", map_location="cpu"))
 model.eval()
 
 # Scores (Train/Val)
 
-print("[SCORE] Berechne Scores für alle Trainings-Texte (global) ...")
+print("[SCORE] Computing scores for all training texts (global) ...")
 with torch.no_grad():
     logits = model(X).squeeze()
 raw_scores = logits.cpu().numpy()
@@ -400,7 +400,7 @@ score_df = (pd.DataFrame({
     "ID": feat_df.index.values,
     "Score": raw_scores,
     "Split": np.where(np.isin(feat_df.index, train_ids), "Train",
-                      np.where(np.isin(feat_df.index, val_ids), "Val", "—"))
+                      np.where(np.isin(feat_df.index, val_ids), "Val", "-"))
 })
             .sort_values("Score", ascending=False)
             .reset_index(drop=True))
@@ -409,24 +409,24 @@ pd.set_option("display.max_rows", None, "display.float_format", "{:.6f}".format)
 print("\n===== Global Scores (Train + Val) =====")
 print(score_df.to_string(index=False))
 
-#Test‑CSV einlesen & Ranking
+# Load test CSV and compute ranking
 TEST_CSV_PATH = RANK_CSV_PATH
 read_cfg      = dict(encoding="utf-8", on_bad_lines="skip")
 
-print("\n[TEST] Lese", TEST_CSV_PATH)
+print("\n[TEST] Reading", TEST_CSV_PATH)
 df_test = pd.read_csv(TEST_CSV_PATH, **read_cfg)
 
 required_cols = {"excerpt1", "excerpt2", "delta_target"}
 missing = required_cols - set(df_test.columns)
 if missing:
-    raise ValueError(f"Test‑CSV fehlen Spalten: {missing}")
+    raise ValueError(f"Missing columns in test CSV: {missing}")
 
-# neue Texte ergänzen & Features berechnen
+# Compute features for new texts not seen during training
 new_texts = pd.concat([df_test["excerpt1"], df_test["excerpt2"]]).unique()
 new_texts = [t for t in new_texts if t not in text2id]
 
 if new_texts:
-    print(f"[TEST] {len(new_texts)} neue Texte – Feature‑Berechnung …")
+    print(f"[TEST] {len(new_texts)} new texts - computing features ...")
     next_id = max(text2id.values())
     new_feat_dict = {}
     for t in new_texts:
@@ -442,7 +442,7 @@ if new_texts:
     )
     feat_df_raw = pd.concat([feat_df_raw, new_feat_df])
 
-#Feature‑Transformation (fit‑Scaler aus dem Training)
+# Transform features using the scaler fitted on training data
 feat_arr_full = scaler.transform(feat_df_raw.loc[sorted(feat_df_raw.index)])
 feat_df_full  = pd.DataFrame(
     feat_arr_full,
@@ -454,7 +454,7 @@ feat_df_full  = pd.DataFrame(
 X_full = torch.tensor(feat_df_full.values, dtype=torch.float32)
 idx_full = {gid: i for i, gid in enumerate(feat_df_full.index.tolist())}
 
-# Index‑Tensoren für Paare
+# Build index tensors for test pairs
 def _to_index(series):
     return torch.tensor([idx_full[text2id.get(t)] for t in series], dtype=torch.long)
 
@@ -464,7 +464,7 @@ P_te = torch.tensor(
     (1.0 / (1.0 + np.exp(-df_test["delta_target"].astype(float).to_numpy()))).astype(np.float32)
 )
 
-# Modell laden
+# Load model
 model.load_state_dict(torch.load("ranknet_best.pt", map_location="cpu"))
 model.eval()
 
@@ -478,10 +478,9 @@ pair_acc_test = (
     if mask.any() else float("nan")
 )
 
-print(f"[TEST] Coverage (P≠0.5): {coverage*100:.2f}% | PairAccuracy: {pair_acc_test:.3f}")
+print(f"[TEST] Coverage (P!=0.5): {coverage*100:.2f}% | PairAccuracy: {pair_acc_test:.3f}")
 
-# ───────────────────────────────────────────────────────────────
-# 4) Ranking
+# Ranking
 unique_test_texts = pd.unique(pd.concat([df_test["excerpt1"], df_test["excerpt2"]]))
 test_indices = torch.tensor([idx_full[text2id[t]] for t in unique_test_texts], dtype=torch.long)
 
@@ -497,12 +496,12 @@ rank_df = (pd.DataFrame({
            .reset_index(drop=True))
 
 pd.set_option("display.max_rows", None, "display.float_format", "{:.6f}".format)
-print("\n===== Ranking der Test‑Texte (höher = ‚leichter‘) =====")
+print("\n===== Test Text Ranking (higher score = more complex) =====")
 print(rank_df.to_string(index=False))
 
-print("\n[FERTIG]")
+print("\n[DONE]")
 
 elapsed = int(time.perf_counter() - t0)
 h, rem = divmod(elapsed, 3600)
 m, s   = divmod(rem, 60)
-print(f"\nLaufzeit: {h:02d}:{m:02d}:{s:02d}")
+print(f"\nRuntime: {h:02d}:{m:02d}:{s:02d}")
