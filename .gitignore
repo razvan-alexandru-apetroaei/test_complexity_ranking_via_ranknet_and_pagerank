@@ -1,0 +1,42 @@
+# Dataset (nicht im Repo)
+*.csv
+data/
+
+# Modell-Checkpoints
+*.pt
+*.pth
+
+# Plots
+*.png
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# Virtuelle Umgebungen
+venv/
+.venv/
+env/
+
+# IDEs
+.idea/
+.vscode/
+*.iml
+
+# Jupyter
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Temporäre Dateien
+*.tmp
+*.log
+baseline_output.txt
